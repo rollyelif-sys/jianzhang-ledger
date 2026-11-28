@@ -32,7 +32,14 @@
   function request(method, url, headers, body) {
     var capHttp = getCapacitorHttp();
     if (capHttp && typeof capHttp.request === 'function') {
-      var opt = { method: method, url: url, headers: headers || {}, responseType: 'text' };
+      var opt = {
+        method: method,
+        url: url,
+        headers: headers || {},
+        responseType: 'text',
+        connectTimeout: 15000,
+        readTimeout: 30000
+      };
       if (body !== undefined && body !== null) opt.data = body;
       return capHttp.request(opt).then(function (res) {
         return {
@@ -44,11 +51,22 @@
 
     var fetchOpt = { method: method, headers: headers || {}, mode: 'cors' };
     if (body !== undefined && body !== null) fetchOpt.body = body;
+    var ctrl = (typeof AbortController === 'function') ? new AbortController() : null;
+    var timer = 0;
+    if (ctrl) {
+      fetchOpt.signal = ctrl.signal;
+      timer = setTimeout(function () { ctrl.abort(); }, 30000);
+    }
     return fetch(url, fetchOpt).then(function (res) {
+      if (timer) clearTimeout(timer);
       return res.text().then(function (txt) {
         return { status: res.status, text: txt };
       });
     }).catch(function (err) {
+      if (timer) clearTimeout(timer);
+      if (err && err.name === 'AbortError') {
+        throw new Error('请求超时，请检查网络连接');
+      }
       var msg = (err && err.message) || '';
       if (err instanceof TypeError || /fetch|network|cors|load failed/i.test(msg)) {
         throw new Error(CORS_MSG);
@@ -117,48 +135,24 @@
     testConnection: function (cfg) {
       try { assertAuth(cfg); } catch (e) { return Promise.reject(e); }
       var url = joinUrl(cfg.server, '');
-      var headers = { Authorization: encodeBasic(cfg.user, cfg.pass), Depth: '0' };
-      return request('PROPFIND', url, headers, null).then(function (res) {
-        checkStatus(res.status, [200, 204, 207], '连接测试');
+      var headers = { Authorization: encodeBasic(cfg.user, cfg.pass) };
+      return request('HEAD', url, headers, null).then(function (res) {
+        checkStatus(res.status, [200, 204, 207, 405], '连接测试');
         return true;
       });
     },
 
-    ensureDir: function (cfg) {
-      var cleanPath = String(cfg.path || '').trim().replace(/^\/+/, '');
-      var parts = cleanPath.split('/');
-      parts.pop(); // 去掉文件名
-      if (!parts.length) return Promise.resolve();
-
-      var headers = { Authorization: encodeBasic(cfg.user, cfg.pass) };
-      var chain = Promise.resolve();
-      var acc = '';
-      parts.forEach(function (seg) {
-        if (!seg) return;
-        acc += '/' + seg;
-        (function (dirPath) {
-          chain = chain.then(function () {
-            return request('MKCOL', joinUrl(cfg.server, dirPath), headers, null).then(function (res) {
-              if ([200, 201, 301, 405].indexOf(res.status) === -1) {
-                checkStatus(res.status, [201, 405], '创建目录');
-              }
-            });
-          });
-        })(acc);
-      });
-      return chain;
-    },
-
     upload: function (cfg, jsonStr) {
       try { assertAuth(cfg); } catch (e) { return Promise.reject(e); }
-      return WebDAV.ensureDir(cfg).then(function () {
-        var url = joinUrl(cfg.server, cfg.path);
-        var headers = {
-          Authorization: encodeBasic(cfg.user, cfg.pass),
-          'Content-Type': 'application/json; charset=utf-8'
-        };
-        return request('PUT', url, headers, jsonStr);
-      }).then(function (res) {
+      var url = joinUrl(cfg.server, cfg.path);
+      var headers = {
+        Authorization: encodeBasic(cfg.user, cfg.pass),
+        'Content-Type': 'application/json; charset=utf-8'
+      };
+      return request('PUT', url, headers, jsonStr).then(function (res) {
+        if (res.status === 404 || res.status === 409) {
+          throw new Error('云端目录不存在（' + res.status + '），请先在坚果云网页端手动创建对应文件夹（如 JianZhang），或修改备份路径');
+        }
         checkStatus(res.status, [200, 201, 204], '上传备份');
         cfg.lastSync = localNowStr();
         WebDAV.saveConfig(cfg);

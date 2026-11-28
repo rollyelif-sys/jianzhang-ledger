@@ -1,9 +1,12 @@
-/* 简账 · 数据存储（v1.4.0：模板、固定周期账单、生活费结转、工作报销、#标签、多周期报表） */
+/* 简账 · 数据存储（v1.4.1：模板、固定周期账单、生活费结转、工作报销、#标签、多周期报表） */
 (function () {
   var L = window.Ledger = window.Ledger || {};
   var C = L.Categories;
   var KEY = 'mini_ledger_v1';
   var UNDO_KEY = 'mini_ledger_undo_snapshot';
+  var MAX_CENTS = 9999999999; // 99,999,999.99 元
+  var ID_RE = /^[\w-]{1,40}$/;
+  var idSeq = 0;
   var DEFAULT_TAGS = ['出差', '客户招待', '日常'];
   var DEFAULT_TEMPLATES = [
     { id: 'tpl_breakfast', name: '早餐', type: 'expense', category: 'food', amountCents: 1200, reimburseStatus: 'none', tags: ['日常'], excludeBudget: false, note: '早餐' },
@@ -18,6 +21,34 @@
 
   function pad2(n) { return n < 10 ? '0' + n : '' + n; }
   function fmtDate(d) { return d.getFullYear() + '-' + pad2(d.getMonth() + 1) + '-' + pad2(d.getDate()); }
+  function safeId(val, prefix) {
+    if (typeof val === 'string' && ID_RE.test(val)) return val;
+    return prefix + '_' + Date.now() + '_' + (++idSeq) + '_' + Math.floor(Math.random() * 1000);
+  }
+  function roundToCents(v) {
+    if (typeof v !== 'number' || !isFinite(v)) return NaN;
+    return Math.round(Number((v * 100).toPrecision(12)));
+  }
+  function safeDate(val) {
+    var s = '';
+    if (typeof val === 'number' && isFinite(val)) s = String(Math.floor(val));
+    else if (typeof val === 'string') s = val.trim();
+    else return null;
+
+    var y, m, d;
+    var m1 = s.match(/^(\d{4})[-\/.](\d{1,2})[-\/.](\d{1,2})$/);
+    if (m1) {
+      y = parseInt(m1[1], 10); m = parseInt(m1[2], 10); d = parseInt(m1[3], 10);
+    } else {
+      var m2 = s.match(/^(\d{4})(\d{2})(\d{2})$/);
+      if (!m2) return null;
+      y = parseInt(m2[1], 10); m = parseInt(m2[2], 10); d = parseInt(m2[3], 10);
+    }
+    if (m < 1 || m > 12 || d < 1 || d > 31) return null;
+    var dt = new Date(y, m - 1, d);
+    if (dt.getFullYear() !== y || dt.getMonth() !== m - 1 || dt.getDate() !== d) return null;
+    return fmtDate(dt);
+  }
   function normReimburse(type, status) {
     if (type === 'income') return 'none';
     return (status === 'pending' || status === 'reimbursed') ? status : 'none';
@@ -31,13 +62,58 @@
     if (!Array.isArray(arr)) return [];
     var seen = {}, out = [];
     arr.forEach(function (t) {
-      var s = String(t || '').trim().replace(/^#+/, '');
+      if (out.length >= 20) return;
+      var s = String(t || '').trim().replace(/^#+/, '').slice(0, 12);
       if (s && !seen[s]) { seen[s] = true; out.push(s); }
     });
     return out;
   }
   function tagsText(arr) {
     return (arr && arr.length) ? arr.map(function (t) { return '#' + t; }).join(' ') : '';
+  }
+
+  function sanitizeCategories(rawCats, defs) {
+    function cleanSide(arr, defArr, fallbackId) {
+      if (!Array.isArray(arr)) return defArr.slice();
+      var seen = {}, cleaned = [];
+      arr.forEach(function (c) {
+        if (!c || typeof c !== 'object') return;
+        var cid = safeId(c.id, 'c');
+        while (seen[cid]) cid = safeId('', 'c');
+        seen[cid] = true;
+        cleaned.push({
+          id: cid,
+          name: String(c.name || '未命名').trim().slice(0, 8) || '未命名',
+          icon: C.ICONS[c.icon] ? c.icon : 'dots',
+          color: L.util.safeHex(c.color, '#64748b'),
+          bg: L.util.safeHex(c.bg, '#f8fafc'),
+          system: !!c.system
+        });
+      });
+      if (!cleaned.length) cleaned = defArr.slice();
+      var hasFallback = false;
+      for (var i = 0; i < cleaned.length; i++) {
+        if (cleaned[i].id === fallbackId) {
+          cleaned[i].system = true;
+          hasFallback = true;
+          break;
+        }
+      }
+      if (!hasFallback) {
+        for (var j = 0; j < defArr.length; j++) {
+          if (defArr[j].id === fallbackId) {
+            cleaned.push(Object.assign({}, defArr[j]));
+            break;
+          }
+        }
+      }
+      return cleaned;
+    }
+    if (!rawCats || typeof rawCats !== 'object') return defs;
+    return {
+      expense: cleanSide(rawCats.expense, defs.expense, 'other_out'),
+      income: cleanSide(rawCats.income, defs.income, 'other_in')
+    };
   }
 
   function evalExpr(raw) {
@@ -67,6 +143,7 @@
 
   function migrateData(d) {
     var defs = C.cloneDefaults();
+    var skipped = 0;
     var out = {
       version: 5,
       transactions: [],
@@ -78,69 +155,91 @@
       templates: DEFAULT_TEMPLATES.map(function (t) { return Object.assign({}, t, { tags: t.tags.slice() }); }),
       recurring: []
     };
-    if (!d || typeof d !== 'object') return out;
-    if (typeof d.defaultBudgetCents === 'number') out.defaultBudgetCents = Math.max(0, Math.round(d.defaultBudgetCents));
-    else if (typeof d.budget === 'number') out.defaultBudgetCents = Math.max(0, Math.round(d.budget * 100));
+    if (!d || typeof d !== 'object') {
+      if (L.Store) L.Store.lastMigrateSkipped = 0;
+      return out;
+    }
+    if (typeof d.defaultBudgetCents === 'number' && isFinite(d.defaultBudgetCents)) out.defaultBudgetCents = Math.min(MAX_CENTS, Math.max(0, Math.round(d.defaultBudgetCents)));
+    else if (typeof d.budget === 'number' && isFinite(d.budget)) out.defaultBudgetCents = Math.min(MAX_CENTS, Math.max(0, roundToCents(d.budget)));
     if (d.budgetsByMonth && typeof d.budgetsByMonth === 'object') {
       Object.keys(d.budgetsByMonth).forEach(function (ym) {
+        if (!/^\d{4}-\d{2}$/.test(ym)) return;
         var v = d.budgetsByMonth[ym];
-        if (typeof v === 'number' && isFinite(v)) out.budgetsByMonth[ym] = Math.max(0, Math.round(v));
+        if (typeof v === 'number' && isFinite(v)) out.budgetsByMonth[ym] = Math.min(MAX_CENTS, Math.max(0, Math.round(v)));
       });
     }
     out.rolloverEnabled = !!d.rolloverEnabled;
-    if (d.categories && Array.isArray(d.categories.expense) && Array.isArray(d.categories.income)) out.categories = d.categories;
+    out.categories = sanitizeCategories(d.categories, defs);
     if (Array.isArray(d.tags)) out.tags = cleanTags(d.tags);
     if (Array.isArray(d.templates)) {
-      out.templates = d.templates.map(function (t) {
+      out.templates = d.templates.filter(function (t) { return t && typeof t === 'object'; }).map(function (t) {
         var type = t.type === 'income' ? 'income' : 'expense';
+        var cat = (typeof t.category === 'string' && ID_RE.test(t.category)) ? t.category : (type === 'income' ? 'other_in' : 'other_out');
+        var ac = (typeof t.amountCents === 'number' && isFinite(t.amountCents)) ? Math.round(t.amountCents) : 0;
         return {
-          id: t.id || ('tpl_' + Date.now() + '_' + Math.floor(Math.random() * 1000)),
-          name: String(t.name || '模板').slice(0, 10),
+          id: safeId(t.id, 'tpl'),
+          name: String(t.name || '模板').trim().slice(0, 10) || '模板',
           type: type,
-          category: t.category || (type === 'income' ? 'other_in' : 'other_out'),
-          amountCents: Math.max(0, Math.round(t.amountCents || 0)),
+          category: cat,
+          amountCents: Math.min(MAX_CENTS, Math.max(0, ac)),
           reimburseStatus: normReimburse(type, t.reimburseStatus),
           tags: cleanTags(t.tags),
           excludeBudget: type === 'expense' ? !!t.excludeBudget : false,
-          note: t.note || ''
+          note: String(t.note || '').slice(0, 60)
         };
       });
     }
     if (Array.isArray(d.recurring)) {
-      out.recurring = d.recurring.map(function (r) {
+      out.recurring = d.recurring.filter(function (r) { return r && typeof r === 'object'; }).map(function (r) {
+        var cat = (typeof r.category === 'string' && ID_RE.test(r.category)) ? r.category : 'home';
+        var ac = (typeof r.amountCents === 'number' && isFinite(r.amountCents)) ? Math.round(r.amountCents) : 0;
+        var lym = (typeof r.lastPostedYM === 'string' && /^\d{4}-\d{2}$/.test(r.lastPostedYM)) ? r.lastPostedYM : '';
         return {
-          id: r.id || ('rec_' + Date.now() + '_' + Math.floor(Math.random() * 1000)),
-          name: String(r.name || '固定支出').slice(0, 14),
-          amountCents: Math.max(0, Math.round(r.amountCents || 0)),
-          category: r.category || 'home',
+          id: safeId(r.id, 'rec'),
+          name: String(r.name || '固定支出').trim().slice(0, 14) || '固定支出',
+          amountCents: Math.min(MAX_CENTS, Math.max(0, ac)),
+          category: cat,
           dayOfMonth: Math.max(1, Math.min(28, parseInt(r.dayOfMonth, 10) || 1)),
           reimburseStatus: normReimburse('expense', r.reimburseStatus),
           enabled: r.enabled !== false,
-          lastPostedYM: r.lastPostedYM || ''
+          lastPostedYM: lym
         };
       });
     }
     if (Array.isArray(d.transactions)) {
-      out.transactions = d.transactions.map(function (t) {
+      d.transactions.forEach(function (t) {
+        if (!t || typeof t !== 'object') { skipped++; return; }
+        var dt = safeDate(t.date);
+        if (!dt) { skipped++; return; }
+        var cents = (typeof t.amountCents === 'number' && isFinite(t.amountCents))
+          ? Math.round(t.amountCents)
+          : roundToCents(parseFloat(t.amount));
+        if (typeof cents !== 'number' || !isFinite(cents) || cents < 0) { skipped++; return; }
+        if (cents > MAX_CENTS) cents = MAX_CENTS;
         var type = t.type === 'income' ? 'income' : 'expense';
-        var cents = typeof t.amountCents === 'number' ? Math.round(t.amountCents) : Math.round((parseFloat(t.amount) || 0) * 100);
-        return {
-          id: t.id || ('tx_' + Date.now() + '_' + Math.floor(Math.random() * 1000)),
+        var cat = (typeof t.category === 'string' && ID_RE.test(t.category)) ? t.category : (type === 'income' ? 'other_in' : 'other_out');
+        out.transactions.push({
+          id: safeId(t.id, 'tx'),
           type: type,
-          category: t.category || (type === 'income' ? 'other_in' : 'other_out'),
-          amountCents: Math.max(0, cents),
-          date: t.date || Store.todayStr(),
-          note: t.note || '',
+          category: cat,
+          amountCents: cents,
+          date: dt,
+          note: String(t.note || '').slice(0, 60),
           reimburseStatus: normReimburse(type, t.reimburseStatus),
           tags: cleanTags(t.tags),
           excludeBudget: type === 'expense' ? !!t.excludeBudget : false
-        };
+        });
       });
     }
+    if (L.Store) L.Store.lastMigrateSkipped = skipped;
     return out;
   }
 
   var Store = L.Store = {
+    MAX_CENTS: MAX_CENTS,
+    loadError: null,
+    onSaveError: null,
+    lastMigrateSkipped: 0,
     data: migrateData(null),
 
     todayStr: function () { return fmtDate(new Date()); },
@@ -155,8 +254,14 @@
       var day = d.getDay();
       return new Date(d.getFullYear(), d.getMonth(), d.getDate() + (day === 0 ? -6 : 1 - day));
     },
-    toCents: function (yuan) { return Math.round((parseFloat(yuan) || 0) * 100); },
-    evalToCents: function (raw) { var v = evalExpr(raw); return isNaN(v) ? NaN : Math.round(v * 100); },
+    toCents: function (yuan) {
+      var v = parseFloat(yuan);
+      return isFinite(v) ? roundToCents(v) : 0;
+    },
+    evalToCents: function (raw) {
+      var v = evalExpr(raw);
+      return isNaN(v) ? NaN : roundToCents(v);
+    },
     formatCents: function (cents) {
       var abs = Math.abs(cents) / 100;
       return '¥' + abs.toLocaleString('zh-CN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
@@ -164,10 +269,36 @@
     centsToPlain: function (cents) { return (cents / 100).toFixed(2).replace(/\.00$/, '').replace(/(\.\d)0$/, '$1'); },
 
     load: function () {
-      try { var raw = localStorage.getItem(KEY); if (raw) Store.data = migrateData(JSON.parse(raw)); } catch (e) {}
-      C.syncFromStore(Store.data.categories); Store.save();
+      Store.loadError = null;
+      var raw = null;
+      try { raw = localStorage.getItem(KEY); } catch (e) { Store.loadError = '无法读取本地存储'; return; }
+      if (!raw) {
+        Store.data = migrateData(null);
+        C.syncFromStore(Store.data.categories);
+        Store.save();
+        return;
+      }
+      try {
+        var parsed = JSON.parse(raw);
+        if (!parsed || typeof parsed !== 'object') throw new Error('Invalid root');
+        Store.data = migrateData(parsed);
+        C.syncFromStore(Store.data.categories);
+        Store.save();
+      } catch (e) {
+        try { localStorage.setItem('mini_ledger_v1_corrupt_' + Date.now(), raw); } catch (e2) {}
+        Store.loadError = '检测到本地数据异常，已保留原始副本，未覆盖原数据';
+        C.syncFromStore(Store.data.categories);
+      }
     },
-    save: function () { try { localStorage.setItem(KEY, JSON.stringify(Store.data)); } catch (e) {} },
+    save: function () {
+      try {
+        localStorage.setItem(KEY, JSON.stringify(Store.data));
+        return true;
+      } catch (e) {
+        if (typeof Store.onSaveError === 'function') Store.onSaveError(e);
+        return false;
+      }
+    },
 
     /* 预算与上月结转 */
     getBudgetCents: function (ym) {
@@ -175,7 +306,8 @@
       return Object.prototype.hasOwnProperty.call(map, ym) ? map[ym] : (Store.data.defaultBudgetCents || 0);
     },
     setBudget: function (ym, yuan) {
-      var cents = Math.max(0, Math.round((parseFloat(yuan) || 0) * 100));
+      var v = parseFloat(yuan);
+      var cents = isFinite(v) ? Math.min(MAX_CENTS, Math.max(0, roundToCents(v))) : 0;
       Store.data.budgetsByMonth[ym] = cents; Store.data.defaultBudgetCents = cents; Store.save();
     },
     setRollover: function (enabled) {
@@ -196,12 +328,13 @@
       tx.reimburseStatus = normReimburse(tx.type, tx.reimburseStatus);
       tx.tags = cleanTags(tx.tags);
       tx.excludeBudget = tx.type === 'expense' ? !!tx.excludeBudget : false;
+      tx.note = String(tx.note || '').slice(0, 60);
       if (tx.id) {
         for (var i = 0; i < Store.data.transactions.length; i++) {
           if (Store.data.transactions[i].id === tx.id) { Store.data.transactions[i] = tx; Store.save(); return tx; }
         }
       }
-      tx.id = 'tx_' + Date.now() + '_' + Math.floor(Math.random() * 1000);
+      tx.id = 'tx_' + Date.now() + '_' + (++idSeq) + '_' + Math.floor(Math.random() * 1000);
       Store.data.transactions.unshift(tx); Store.save(); return tx;
     },
     remove: function (id) { Store.data.transactions = Store.data.transactions.filter(function (t) { return t.id !== id; }); Store.save(); },
@@ -213,15 +346,15 @@
     /* 快捷模板 */
     addTemplate: function (tpl) {
       var item = {
-        id: 'tpl_' + Date.now() + '_' + Math.floor(Math.random() * 100),
+        id: 'tpl_' + Date.now() + '_' + (++idSeq) + '_' + Math.floor(Math.random() * 100),
         name: String(tpl.name || '常用模板').trim().slice(0, 10),
         type: tpl.type === 'income' ? 'income' : 'expense',
         category: tpl.category || 'food',
-        amountCents: Math.max(0, Math.round(tpl.amountCents || 0)),
+        amountCents: Math.min(MAX_CENTS, Math.max(0, Math.round(tpl.amountCents || 0))),
         reimburseStatus: normReimburse(tpl.type, tpl.reimburseStatus),
         tags: cleanTags(tpl.tags),
         excludeBudget: tpl.type === 'expense' ? !!tpl.excludeBudget : false,
-        note: tpl.note || ''
+        note: String(tpl.note || '').slice(0, 60)
       };
       Store.data.templates.unshift(item);
       Store.save();
@@ -235,9 +368,9 @@
     /* 固定周期账单 / 订阅管理 */
     addRecurring: function (r) {
       var item = {
-        id: 'rec_' + Date.now() + '_' + Math.floor(Math.random() * 100),
+        id: 'rec_' + Date.now() + '_' + (++idSeq) + '_' + Math.floor(Math.random() * 100),
         name: String(r.name || '固定开销').trim().slice(0, 14),
-        amountCents: Math.max(0, Math.round(r.amountCents || 0)),
+        amountCents: Math.min(MAX_CENTS, Math.max(0, Math.round(r.amountCents || 0))),
         category: r.category || 'home',
         dayOfMonth: Math.max(1, Math.min(28, parseInt(r.dayOfMonth, 10) || 1)),
         reimburseStatus: normReimburse('expense', r.reimburseStatus),
@@ -290,7 +423,7 @@
 
     /* 标签管理 */
     addTag: function (name) {
-      var s = String(name || '').trim().replace(/^#+/, '');
+      var s = String(name || '').trim().replace(/^#+/, '').slice(0, 12);
       if (!s) return null;
       if (Store.data.tags.indexOf(s) === -1) { Store.data.tags.push(s); Store.save(); }
       return s;
@@ -334,7 +467,7 @@
     /* 分类管理 */
     addCategory: function (type, item) {
       var list = Store.data.categories[type];
-      var cat = { id: 'c_' + Date.now() + '_' + Math.floor(Math.random() * 100), name: item.name, icon: item.icon, color: item.color, bg: item.bg };
+      var cat = { id: 'c_' + Date.now() + '_' + (++idSeq) + '_' + Math.floor(Math.random() * 100), name: String(item.name || '').trim().slice(0, 8), icon: C.ICONS[item.icon] ? item.icon : 'dots', color: L.util.safeHex(item.color, '#64748b'), bg: L.util.safeHex(item.bg, '#f8fafc') };
       var idx = list.length;
       for (var i = 0; i < list.length; i++) { if (list[i].system) { idx = i; break; } }
       list.splice(idx, 0, cat); C.syncFromStore(Store.data.categories); Store.save(); return cat;
@@ -342,7 +475,13 @@
     updateCategory: function (type, id, patch) {
       var list = Store.data.categories[type];
       for (var i = 0; i < list.length; i++) {
-        if (list[i].id === id) { list[i].name = patch.name; list[i].icon = patch.icon; list[i].color = patch.color; list[i].bg = patch.bg; break; }
+        if (list[i].id === id) {
+          list[i].name = String(patch.name || '').trim().slice(0, 8) || list[i].name;
+          list[i].icon = C.ICONS[patch.icon] ? patch.icon : list[i].icon;
+          list[i].color = L.util.safeHex(patch.color, list[i].color);
+          list[i].bg = L.util.safeHex(patch.bg, list[i].bg);
+          break;
+        }
       }
       C.syncFromStore(Store.data.categories); Store.save();
     },
@@ -583,6 +722,10 @@
         Store.data = migrateData(d); C.syncFromStore(Store.data.categories); Store.save(); return true;
       } catch (e) { return false; }
     },
-    clearAll: function () { Store.data.transactions = []; Store.save(); }
+    clearAll: function () {
+      Store.saveUndoSnapshot();
+      Store.data.transactions = [];
+      return Store.save();
+    }
   };
 })();

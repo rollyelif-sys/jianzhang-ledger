@@ -70,14 +70,45 @@ jobs:
             sed -i 's|<string name="title_activity_main">.*</string>|<string name="title_activity_main">简账</string>|g' "$STRINGS_XML"
           fi
 
-      - name: Build Debug APK
+      - name: Build Signed Release APK (or Debug fallback on branch)
+        env:
+          KEYSTORE_B64: ${{ secrets.KEYSTORE_B64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
         run: |
-          cd android
-          chmod +x gradlew
-          ./gradlew assembleDebug
-
-      - name: Rename APK artifact
-        run: cp android/app/build/outputs/apk/debug/app-debug.apk JianZhang-Ledger.apk
+          set -e
+          if [ -n "$KEYSTORE_B64" ] && [ -n "$KEYSTORE_PASSWORD" ] && [ -n "$KEY_ALIAS" ] && [ -n "$KEY_PASSWORD" ]; then
+            echo "Configuring release signing..."
+            echo "$KEYSTORE_B64" | base64 -d > android/app/release.keystore
+            trap 'rm -f android/app/release.keystore' EXIT
+            node -e '
+              const fs = require("fs");
+              const p = "android/app/build.gradle";
+              let g = fs.readFileSync(p, "utf8");
+              if (!g.includes("signingConfigs")) {
+                const sc = "    signingConfigs {\n        release {\n            storeFile file(\"release.keystore\")\n            storePassword System.getenv(\"KEYSTORE_PASSWORD\")\n            keyAlias System.getenv(\"KEY_ALIAS\")\n            keyPassword System.getenv(\"KEY_PASSWORD\")\n        }\n    }\n    buildTypes {";
+                if (!g.includes("buildTypes {")) {
+                  throw new Error("buildTypes block not found in android/app/build.gradle");
+                }
+                g = g.replace("buildTypes {", sc);
+              }
+              if (!g.includes("signingConfig signingConfigs.release")) {
+                g = g.replace(/(buildTypes\s*\{[\s\S]*?release\s*\{)/, "$1\n            signingConfig signingConfigs.release");
+              }
+              fs.writeFileSync(p, g, "utf8");
+            '
+            (cd android && chmod +x gradlew && ./gradlew assembleRelease)
+            cp android/app/build/outputs/apk/release/app-release.apk JianZhang-Ledger.apk
+          else
+            if [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
+              echo "::error::正式版标签构建必须配置 KEYSTORE_B64 / KEYSTORE_PASSWORD / KEY_ALIAS / KEY_PASSWORD Secrets，避免随机签名导致覆盖升级失败"
+              exit 1
+            fi
+            echo "::warning::未配置签名 Secrets，回退为 Debug APK 构建（仅限非 tag 测试分支，请勿用于正式升级）"
+            (cd android && chmod +x gradlew && ./gradlew assembleDebug)
+            cp android/app/build/outputs/apk/debug/app-debug.apk JianZhang-Ledger.apk
+          fi
 
       - name: Upload APK to Actions Artifacts
         uses: actions/upload-artifact@v4

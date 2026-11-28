@@ -1,7 +1,7 @@
 /* 简账 · 220° 仪表盘 + SVG 环形图 + 多周期柱状图 + 月度消费热力日历 */
 (function () {
   var L = window.Ledger = window.Ledger || {};
-  var C = L.Categories, S = L.Store;
+  var C = L.Categories, S = L.Store, esc = L.util.esc, safeHex = L.util.safeHex;
 
   var GAUGE = { cx: 130, cy: 114, r: 92, startDeg: 160, spanDeg: 220, inited: false, arcLen: 0 };
 
@@ -94,7 +94,9 @@
         var frac = e.cents / totalCents;
         var len = Math.max(2, frac * circ - 2);
         var dim = activeFilter && activeFilter !== e.id ? ' opacity=".28"' : '';
-        var s = '<circle cx="' + cx + '" cy="' + cy + '" r="' + r + '" fill="none" stroke="' + e.meta.color + '" stroke-width="16" stroke-dasharray="' + len.toFixed(2) + ' ' + circ.toFixed(2) + '" stroke-dashoffset="' + (-offset).toFixed(2) + '" stroke-linecap="butt"' + dim + ' data-cat-filter="' + e.id + '" style="cursor:pointer;transition:opacity .2s"/>';
+        var eid = esc(e.id);
+        var ecol = safeHex(e.meta.color, '#94a3b8');
+        var s = '<circle cx="' + cx + '" cy="' + cy + '" r="' + r + '" fill="none" stroke="' + ecol + '" stroke-width="16" stroke-dasharray="' + len.toFixed(2) + ' ' + circ.toFixed(2) + '" stroke-dashoffset="' + (-offset).toFixed(2) + '" stroke-linecap="butt"' + dim + ' data-cat-filter="' + eid + '" style="cursor:pointer;transition:opacity .2s"/>';
         offset += frac * circ;
         return s;
       }).join('');
@@ -102,9 +104,11 @@
       var legend = entries.map(function (e) {
         var pct = Math.round(e.cents / totalCents * 100);
         var act = activeFilter === e.id ? ' active' : '';
-        return '<div class="leg-item' + act + '" data-cat-filter="' + e.id + '">' +
-          '<span class="leg-dot" style="background:' + e.meta.color + '"></span>' +
-          '<span class="leg-name">' + e.meta.name + '</span>' +
+        var eid = esc(e.id);
+        var ecol = safeHex(e.meta.color, '#94a3b8');
+        return '<div class="leg-item' + act + '" data-cat-filter="' + eid + '">' +
+          '<span class="leg-dot" style="background:' + ecol + '"></span>' +
+          '<span class="leg-name">' + esc(e.meta.name) + '</span>' +
           '<span class="leg-pct">' + pct + '%</span>' +
           '<span class="leg-amt">¥' + S.centsToPlain(e.cents) + '</span>' +
         '</div>';
@@ -147,9 +151,9 @@
         var y = 10 + chartH - h;
         var fill = b.cents > 0 ? 'var(--ink)' : 'var(--soft-2)';
         var lbl = b.label
-          ? '<text x="' + (x + barW / 2).toFixed(1) + '" y="' + (H - 4) + '" text-anchor="middle" font-size="9.5" fill="var(--muted)">' + b.label + '</text>'
+          ? '<text x="' + (x + barW / 2).toFixed(1) + '" y="' + (H - 4) + '" text-anchor="middle" font-size="9.5" fill="var(--muted)">' + esc(b.label) + '</text>'
           : '';
-        return '<rect class="bar-col" x="' + x.toFixed(1) + '" y="' + y.toFixed(1) + '" width="' + barW.toFixed(1) + '" height="' + h.toFixed(1) + '" rx="3" fill="' + fill + '" data-bar-label="' + b.fullLabel + '" data-bar-val="' + (b.cents / 100).toFixed(2) + '"/>' + lbl;
+        return '<rect class="bar-col" x="' + x.toFixed(1) + '" y="' + y.toFixed(1) + '" width="' + barW.toFixed(1) + '" height="' + h.toFixed(1) + '" rx="3" fill="' + fill + '" data-bar-label="' + esc(b.fullLabel) + '" data-bar-val="' + (b.cents / 100).toFixed(2) + '"/>' + lbl;
       }).join('');
 
       var avgLine = '<line x1="0" y1="' + avgY.toFixed(1) + '" x2="' + W + '" y2="' + avgY.toFixed(1) + '" stroke="var(--soft-2)" stroke-width="1" stroke-dasharray="3 3"/>';

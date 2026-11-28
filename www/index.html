@@ -4,9 +4,8 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <title>简账 · Ledger</title>
-<script>
-(function(){try{var t=localStorage.getItem('mini_ledger_theme')||'auto';var d=t==='dark'||(t==='auto'&&window.matchMedia&&window.matchMedia('(prefers-color-scheme: dark)').matches);document.documentElement.dataset.theme=d?'dark':'light';}catch(e){}})();
-</script>
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self' https: http:;">
+<script src="js/theme-boot.js"></script>
 <link rel="stylesheet" href="css/style.css">
 </head>
 <body>
@@ -277,7 +276,7 @@
     <form id="budgetForm" class="tx-form">
       <div class="amount-box">
         <span class="currency">¥</span>
-        <input id="budgetInput" type="number" min="0" step="100" placeholder="输入预计生活费（0 表示不设）">
+        <input id="budgetInput" type="number" min="0" step="any" placeholder="输入预计生活费（0 表示不设）">
       </div>
       <div class="quick-chips">
         <button class="chip" data-bval="2000" type="button">¥2,000</button>
@@ -377,6 +376,7 @@
             <li>登录网页版坚果云，进入右上角「账户信息」→「安全选项」。</li>
             <li>在「第三方应用管理」点击「添加应用密码」，名称填“简账”。</li>
             <li>将生成的 16 位应用密码复制粘贴到上方即可（服务器默认已填好）。</li>
+            <li>首次上传前，请在坚果云中手动创建名为“JianZhang”的文件夹（或将上方备份路径改为已有文件夹）。</li>
           </ol>
         </details>
       </div>

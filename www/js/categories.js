@@ -2,6 +2,21 @@
 (function () {
   var L = window.Ledger = window.Ledger || {};
 
+  L.util = {
+    esc: function (s) {
+      return String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+    },
+    safeHex: function (v, fallback) {
+      var s = String(v || '').trim();
+      return /^#[0-9a-f]{3,8}$/i.test(s) ? s : (fallback || '#64748b');
+    },
+    safeColor: function (v, fallback) {
+      var s = String(v || '').trim();
+      if (/^#[0-9a-f]{3,8}$/i.test(s) || /^var\(--[a-z0-9-]+\)$/i.test(s)) return s;
+      return fallback || '#64748b';
+    }
+  };
+
   var ICONS = {
     utensils: '<path d="M4 3v7a3 3 0 0 0 6 0V3M7 3v18M17 3v18M17 3c2.5 2 3 5 3 8h-3"/>',
     coffee:   '<path d="M5 8h11v6a5 5 0 0 1-5 5H10a5 5 0 0 1-5-5V8z"/><path d="M16 9h2a2.5 2.5 0 0 1 0 5h-2M6 21h9"/>',
@@ -85,8 +100,9 @@
     get: function (id) { return MAP[id] || state.expense[state.expense.length - 1] || DEFAULT_EXPENSE[9]; },
     renderSVG: function (iconKey, color, size) {
       var path = ICONS[iconKey] || ICONS.dots;
-      size = size || 18;
-      return '<svg viewBox="0 0 24 24" width="' + size + '" height="' + size + '" fill="none" stroke="' + color + '" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">' + path + '</svg>';
+      var safeStroke = L.util.safeColor(color, '#64748b');
+      var safeSize = parseInt(size, 10) || 18;
+      return '<svg viewBox="0 0 24 24" width="' + safeSize + '" height="' + safeSize + '" fill="none" stroke="' + safeStroke + '" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">' + path + '</svg>';
     },
     iconHTML: function (id, size) {
       var c = L.Categories.get(id);

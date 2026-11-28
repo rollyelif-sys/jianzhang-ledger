@@ -1,10 +1,10 @@
-/* 简账 · UI 渲染（v1.4.0：模板、固定周期、结转、环比、热力日历、深色模式） */
+/* 简账 · UI 渲染（v1.4.1：模板、固定周期、结转、环比、热力日历、深色模式） */
 (function () {
   var L = window.Ledger, C = L.Categories, S = L.Store, CH = L.Charts, DAV = L.WebDAV, NAT = L.Native;
+  var esc = L.util.esc, safeHex = L.util.safeHex;
   var $ = function (id) { return document.getElementById(id); };
   var THEME_KEY = 'mini_ledger_theme';
 
-  function esc(s) { return String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;'); }
   function pad2(n) { return n < 10 ? '0' + n : '' + n; }
 
   var now = new Date();
@@ -20,6 +20,8 @@
 
   function curYM() { return curYear + '-' + pad2(curMonth); }
   function isMobile() { return window.innerWidth < 900; }
+  var lastIsMobile = isMobile();
+  var keypadVisible = false;
 
   function toast(msg) {
     var el = $('toast'); el.textContent = msg; el.classList.add('show');
@@ -177,7 +179,7 @@
     $('repSummaryGrid').innerHTML =
       '<div class="rep-cell"><span class="rk">周期总支出</span><strong class="rv">' + S.formatCents(st.totalExpenseCents) + '</strong><span class="rs">个人 ' + S.formatCents(st.personalExpenseCents) + ' · 工作 ' + S.formatCents(st.reimburseExpenseCents) + '</span></div>' +
       '<div class="rep-cell"><span class="rk">收入 / 净结余</span><strong class="rv" style="color:var(--green)">+' + S.formatCents(st.incomeCents) + '</strong><span class="rs">结余 ' + (st.balanceCents < 0 ? '-' : '') + S.formatCents(st.balanceCents) + '</span></div>' +
-      '<div class="rep-cell"><span class="rk">' + st.avgLabel + '</span><strong class="rv">' + S.formatCents(st.avgCents) + '</strong><span class="rs">' + (repIncludeReimburse ? '含工作支出' : '仅个人支出') + '</span></div>' +
+      '<div class="rep-cell"><span class="rk">' + esc(st.avgLabel) + '</span><strong class="rv">' + S.formatCents(st.avgCents) + '</strong><span class="rs">' + (repIncludeReimburse ? '含工作支出' : '仅个人支出') + '</span></div>' +
       '<div class="rep-cell"><span class="rk">工作支出报销</span><strong class="rv" style="color:var(--amber)">' + S.formatCents(st.pendingCents) + '</strong><span class="rs">待报销 · 已报 ' + S.formatCents(st.reimbursedCents) + '</span></div>';
   }
 
@@ -200,7 +202,7 @@
           return '<div class="hd-item"><span>' + esc(C.get(t.category).name) + (t.note ? ' · ' + esc(t.note) : '') + '</span><strong>' + s + S.formatCents(t.amountCents) + '</strong></div>';
         }).join('')
       : '<div class="hd-item"><span>当日无收支记录</span></div>';
-    detail.innerHTML = '<div class="hd-head"><span>' + targetDate + '</span><span>支出合计 ' + S.formatCents(daySum) + '</span></div>' + itemsHtml;
+    detail.innerHTML = '<div class="hd-head"><span>' + esc(targetDate) + '</span><span>支出合计 ' + S.formatCents(daySum) + '</span></div>' + itemsHtml;
     detail.classList.remove('hidden');
   }
 
@@ -278,28 +280,29 @@
       if (g.incC > 0) dSum.push('收 ' + S.formatCents(g.incC));
       var rows = g.items.map(function (t) {
         var meta = C.get(t.category), sign = t.type === 'income' ? '+' : '-';
+        var tid = esc(t.id);
         var rbBadge = '';
         if (t.type === 'expense' && (t.reimburseStatus === 'pending' || t.reimburseStatus === 'reimbursed')) {
-          rbBadge = '<button class="rb-badge ' + t.reimburseStatus + '" data-toggle-rb="' + t.id + '" type="button" title="点击切换报销状态">' +
+          rbBadge = '<button class="rb-badge ' + esc(t.reimburseStatus) + '" data-toggle-rb="' + tid + '" type="button" title="点击切换报销状态">' +
             (t.reimburseStatus === 'pending' ? '未报销' : '已报销') + '</button>';
         }
         var chkHtml = '';
         if (batchMode && t.reimburseStatus === 'pending') {
           var isSel = !!batchSelected[t.id];
-          chkHtml = '<button class="batch-chk' + (isSel ? ' checked' : '') + '" data-bpick="' + t.id + '" type="button">' + (isSel ? '✓' : '') + '</button>';
+          chkHtml = '<button class="batch-chk' + (isSel ? ' checked' : '') + '" data-bpick="' + tid + '" type="button">' + (isSel ? '✓' : '') + '</button>';
         }
         var subBadges = '';
         if (t.excludeBudget) subBadges += '<span class="tag-pill-sm">不计预算</span>';
         if (t.tags && t.tags.length) subBadges += t.tags.map(function (tg) { return '<span class="tag-pill-sm">#' + esc(tg) + '</span>'; }).join('');
         var subLine = (subBadges || t.note) ? '<div class="tx-subline">' + subBadges + (t.note ? '<span class="tx-note">' + esc(t.note) + '</span>' : '') + '</div>' : '';
 
-        return '<div class="tx-row" data-edit-id="' + t.id + '">' +
-          chkHtml + '<div class="cat-ic" style="background:' + meta.bg + '">' + C.iconHTML(meta.id, 18) + '</div>' +
+        return '<div class="tx-row" data-edit-id="' + tid + '">' +
+          chkHtml + '<div class="cat-ic" style="background:' + safeHex(meta.bg, '#f8fafc') + '">' + C.iconHTML(meta.id, 18) + '</div>' +
           '<div class="tx-mid"><div class="tx-cat">' + esc(meta.name) + rbBadge + '</div>' + subLine + '</div>' +
-          '<div class="tx-amt ' + t.type + '">' + sign + S.formatCents(t.amountCents) + '</div>' +
+          '<div class="tx-amt ' + (t.type === 'income' ? 'income' : 'expense') + '">' + sign + S.formatCents(t.amountCents) + '</div>' +
         '</div>';
       }).join('');
-      return '<div class="day-group"><div class="day-head"><span>' + g.date + '</span><span>' + dSum.join(' · ') + '</span></div>' + rows + '</div>';
+      return '<div class="day-group"><div class="day-head"><span>' + esc(g.date) + '</span><span>' + dSum.join(' · ') + '</span></div>' + rows + '</div>';
     }).join('');
 
     renderBatchBar(filtered);
@@ -323,7 +326,7 @@
     var strip = $('tplStrip'), list = S.data.templates || [];
     if (!list.length || editingId) { strip.classList.add('hidden'); return; }
     strip.innerHTML = list.map(function (t) {
-      return '<button class="qs-chip tpl" data-apply-tpl="' + t.id + '" type="button">' + esc(t.name) + ' ¥' + S.centsToPlain(t.amountCents) + '</button>';
+      return '<button class="qs-chip tpl" data-apply-tpl="' + esc(t.id) + '" type="button">' + esc(t.name) + ' ¥' + S.centsToPlain(t.amountCents) + '</button>';
     }).join('');
     strip.classList.remove('hidden');
   }
@@ -331,8 +334,8 @@
     var cats = C.list(formType);
     if (!cats.some(function (c) { return c.id === formCat; })) formCat = cats[0].id;
     $('catGrid').innerHTML = cats.map(function (c) {
-      return '<button class="cat-opt' + (c.id === formCat ? ' active' : '') + '" data-fcat="' + c.id + '" type="button">' +
-        '<div class="cat-ic" style="background:' + c.bg + '">' + C.iconHTML(c.id, 18) + '</div><span>' + esc(c.name) + '</span></button>';
+      return '<button class="cat-opt' + (c.id === formCat ? ' active' : '') + '" data-fcat="' + esc(c.id) + '" type="button">' +
+        '<div class="cat-ic" style="background:' + safeHex(c.bg, '#f8fafc') + '">' + C.iconHTML(c.id, 18) + '</div><span>' + esc(c.name) + '</span></button>';
     }).join('');
   }
   function syncReimburseFormUI() {
@@ -356,11 +359,16 @@
     var raw = $('txAmount').value;
     if (/[+\-*/×÷]/.test(raw)) {
       var cents = S.evalToCents(raw);
-      $('calcPreview').textContent = (!isNaN(cents) && cents > 0) ? ('= ¥' + S.centsToPlain(cents)) : '';
+      if (!isNaN(cents) && cents > 0) {
+        $('calcPreview').textContent = cents > S.MAX_CENTS ? '超出上限' : ('= ¥' + S.centsToPlain(cents));
+      } else {
+        $('calcPreview').textContent = '';
+      }
     } else $('calcPreview').textContent = '';
   }
   function syncKeypadMode(showKeypad) {
     var inp = $('txAmount'), kp = $('calcKeypad'), box = $('amountBox');
+    keypadVisible = !!showKeypad && isMobile();
     if (isMobile()) {
       inp.setAttribute('readonly', 'readonly'); inp.setAttribute('inputmode', 'none');
       kp.classList.toggle('hidden', !showKeypad); box.classList.toggle('focused', !!showKeypad);
@@ -400,13 +408,49 @@
   }
   function handleKeypadPress(key) {
     var inp = $('txAmount'), val = inp.value;
-    if (key === 'clear') inp.value = '';
-    else if (key === 'back') inp.value = val.slice(0, -1);
-    else if (key === 'eq') {
-      if (/[+\-*/×÷]/.test(val)) { var cents = S.evalToCents(val); if (!isNaN(cents) && cents > 0) inp.value = S.centsToPlain(cents); }
-      else syncKeypadMode(false);
-    } else {
-      if (/[+\-×÷.]/.test(key)) { if (!val && key !== '.') return; if (/[+\-×÷.]$/.test(val)) val = val.slice(0, -1); }
+    if (key === 'clear') {
+      inp.value = '';
+    } else if (key === 'back') {
+      inp.value = val.slice(0, -1);
+    } else if (key === 'eq') {
+      if (/[+\-*/×÷]/.test(val)) {
+        var cents = S.evalToCents(val);
+        if (!isNaN(cents) && cents > 0) {
+          if (cents > S.MAX_CENTS) {
+            toast('单笔金额不能超过 99,999,999.99 元');
+            return;
+          }
+          inp.value = S.centsToPlain(cents);
+        }
+      } else {
+        syncKeypadMode(false);
+      }
+    } else if (key === '.') {
+      if (!val || /[+\-*/×÷]$/.test(val)) {
+        inp.value = val + '0.';
+      } else {
+        var seg = val.split(/[+\-*/×÷]/).pop();
+        if (seg.indexOf('.') !== -1) return;
+        inp.value = val + '.';
+      }
+    } else if (/^[+\-×÷]$/.test(key)) {
+      if (!val) return;
+      if (/[+\-*/×÷.]$/.test(val)) val = val.slice(0, -1);
+      if (!val) return;
+      inp.value = val + key;
+    } else if (/^[0-9]$/.test(key)) {
+      var curSeg = val.split(/[+\-*/×÷]/).pop();
+      var dotIdx = curSeg.indexOf('.');
+      if (dotIdx !== -1) {
+        if (curSeg.length - dotIdx - 1 >= 2) return;
+      } else {
+        if (curSeg === '0') {
+          inp.value = val.slice(0, -1) + key;
+          updateCalcPreview();
+          return;
+        }
+        if (curSeg.length >= 8) return;
+      }
       inp.value = val + key;
     }
     updateCalcPreview();
@@ -418,9 +462,9 @@
     $('tplMgrList').innerHTML = list.length
       ? list.map(function (t) {
           var meta = C.get(t.category);
-          return '<div class="cat-mgr-row"><div class="cat-ic" style="background:' + meta.bg + ';width:32px;height:32px;border-radius:10px">' + C.iconHTML(meta.id, 16) + '</div>' +
+          return '<div class="cat-mgr-row"><div class="cat-ic" style="background:' + safeHex(meta.bg, '#f8fafc') + ';width:32px;height:32px;border-radius:10px">' + C.iconHTML(meta.id, 16) + '</div>' +
             '<span class="cat-mgr-name">' + esc(t.name) + ' · ¥' + S.centsToPlain(t.amountCents) + '</span>' +
-            '<button class="mini-act del" data-del-tpl="' + t.id + '" type="button">删</button></div>';
+            '<button class="mini-act del" data-del-tpl="' + esc(t.id) + '" type="button">删</button></div>';
         }).join('')
       : '<p style="text-align:center;color:var(--muted);font-size:13px">暂无快捷模板</p>';
     $('tplModal').classList.remove('hidden');
@@ -433,17 +477,18 @@
     $('recList').innerHTML = list.length
       ? list.map(function (r) {
           var meta = C.get(r.category);
+          var rid = esc(r.id);
           return '<div class="cat-mgr-row">' +
-            '<div class="cat-ic" style="background:' + meta.bg + ';width:32px;height:32px;border-radius:10px">' + C.iconHTML(meta.id, 16) + '</div>' +
+            '<div class="cat-ic" style="background:' + safeHex(meta.bg, '#f8fafc') + ';width:32px;height:32px;border-radius:10px">' + C.iconHTML(meta.id, 16) + '</div>' +
             '<span class="cat-mgr-name">' + esc(r.name) + ' · ¥' + S.centsToPlain(r.amountCents) + ' <small style="color:var(--muted)">每月' + r.dayOfMonth + '号</small></span>' +
             '<div class="cat-mgr-btns">' +
-              '<button class="mini-act" data-tog-rec="' + r.id + '" type="button">' + (r.enabled ? '已启用' : '已停用') + '</button>' +
-              '<button class="mini-act del" data-del-rec="' + r.id + '" type="button">删</button>' +
+              '<button class="mini-act" data-tog-rec="' + rid + '" type="button">' + (r.enabled ? '已启用' : '已停用') + '</button>' +
+              '<button class="mini-act del" data-del-rec="' + rid + '" type="button">删</button>' +
             '</div></div>';
         }).join('')
       : '<p style="text-align:center;color:var(--muted);font-size:13px">还没有每月固定支出，在下方添加一个吧~</p>';
 
-    $('recCat').innerHTML = C.list('expense').map(function (c) { return '<option value="' + c.id + '">' + esc(c.name) + '</option>'; }).join('');
+    $('recCat').innerHTML = C.list('expense').map(function (c) { return '<option value="' + esc(c.id) + '">' + esc(c.name) + '</option>'; }).join('');
     var dayOpts = '';
     for (var d = 1; d <= 28; d++) dayOpts += '<option value="' + d + '">每月 ' + d + ' 号</option>';
     $('recDay').innerHTML = dayOpts;
@@ -479,7 +524,11 @@
     var info = S.inspectBackup(rawStr);
     if (!info.ok) { toast('备份文件格式不正确'); return false; }
     if (!confirm(sourceLabel + '包含 ' + info.txCount + ' 条账单、' + info.customCatCount + ' 个自定义分类。\n\n确认覆盖当前本地数据吗？（覆盖前会自动保留撤销快照）')) return false;
-    if (S.importJSON(rawStr, true)) { refreshDataModal(); renderAll(); toast('恢复成功！如需撤回可点击“撤销上次恢复”'); return true; }
+    if (S.importJSON(rawStr, true)) {
+      refreshDataModal(); renderAll();
+      toast(S.lastMigrateSkipped > 0 ? ('恢复成功（已跳过 ' + S.lastMigrateSkipped + ' 条异常记录）') : '恢复成功！如需撤回可点击“撤销上次恢复”');
+      return true;
+    }
     toast('恢复失败'); return false;
   }
 
@@ -493,14 +542,15 @@
     document.querySelectorAll('#catMgrTypeSeg .seg-btn').forEach(function (b) { b.classList.toggle('active', b.dataset.cmtype === cmType); });
     var list = C.list(cmType);
     $('catMgrList').innerHTML = list.map(function (c, idx) {
-      var btns = '<button class="mini-act" data-cmove="-1" data-cid="' + c.id + '" type="button"' + (idx === 0 ? ' disabled' : '') + '>↑</button>' +
-        '<button class="mini-act" data-cmove="1" data-cid="' + c.id + '" type="button"' + (idx === list.length - 1 ? ' disabled' : '') + '>↓</button>' +
-        '<button class="mini-act" data-cedit="' + c.id + '" type="button">编辑</button>' +
-        (c.system ? '' : '<button class="mini-act del" data-cdel="' + c.id + '" type="button">删</button>');
-      return '<div class="cat-mgr-row"><div class="cat-ic" style="background:' + c.bg + ';width:32px;height:32px;border-radius:10px">' + C.iconHTML(c.id, 16) + '</div><span class="cat-mgr-name">' + esc(c.name) + (c.system ? ' <small style="color:var(--muted)">(默认)</small>' : '') + '</span><div class="cat-mgr-btns">' + btns + '</div></div>';
+      var cid = esc(c.id);
+      var btns = '<button class="mini-act" data-cmove="-1" data-cid="' + cid + '" type="button"' + (idx === 0 ? ' disabled' : '') + '>↑</button>' +
+        '<button class="mini-act" data-cmove="1" data-cid="' + cid + '" type="button"' + (idx === list.length - 1 ? ' disabled' : '') + '>↓</button>' +
+        '<button class="mini-act" data-cedit="' + cid + '" type="button">编辑</button>' +
+        (c.system ? '' : '<button class="mini-act del" data-cdel="' + cid + '" type="button">删</button>');
+      return '<div class="cat-mgr-row"><div class="cat-ic" style="background:' + safeHex(c.bg, '#f8fafc') + ';width:32px;height:32px;border-radius:10px">' + C.iconHTML(c.id, 16) + '</div><span class="cat-mgr-name">' + esc(c.name) + (c.system ? ' <small style="color:var(--muted)">(默认)</small>' : '') + '</span><div class="cat-mgr-btns">' + btns + '</div></div>';
     }).join('');
-    $('iconPicker').innerHTML = Object.keys(C.ICONS).map(function (k) { return '<button class="ip-btn' + (k === cmIcon ? ' active' : '') + '" data-pick-icon="' + k + '" type="button">' + C.renderSVG(k, 'var(--ink)', 16) + '</button>'; }).join('');
-    $('colorPicker').innerHTML = C.COLORS.map(function (cp, i) { return '<button class="cp-dot' + (i === cmColorIdx ? ' active' : '') + '" data-pick-color="' + i + '" type="button" style="background:' + cp.color + '"></button>'; }).join('');
+    $('iconPicker').innerHTML = Object.keys(C.ICONS).map(function (k) { return '<button class="ip-btn' + (k === cmIcon ? ' active' : '') + '" data-pick-icon="' + esc(k) + '" type="button">' + C.renderSVG(k, 'var(--ink)', 16) + '</button>'; }).join('');
+    $('colorPicker').innerHTML = C.COLORS.map(function (cp, i) { return '<button class="cp-dot' + (i === cmColorIdx ? ' active' : '') + '" data-pick-color="' + i + '" type="button" style="background:' + safeHex(cp.color, '#64748b') + '"></button>'; }).join('');
   }
 
   function downloadFile(name, content, mime) {
@@ -640,6 +690,7 @@
       e.preventDefault();
       var cents = S.evalToCents($('txAmount').value);
       if (isNaN(cents) || cents <= 0) { toast('请输入有效金额'); return; }
+      if (cents > S.MAX_CENTS) { toast('单笔金额不能超过 99,999,999.99 元'); return; }
       var dt = $('txDate').value || S.todayStr(), note = $('txNote').value.trim();
       S.upsert({ id: editingId, type: formType, category: formCat, amountCents: cents, date: dt, note: note, reimburseStatus: formReimburse, tags: formTags, excludeBudget: formExcludeBudget });
       if (formSaveAsTpl && !editingId) {
@@ -696,6 +747,7 @@
       e.preventDefault();
       var name = $('recName').value.trim(), cents = S.toCents($('recAmount').value);
       if (!name || cents <= 0) { toast('请填写有效名称和金额'); return; }
+      if (cents > S.MAX_CENTS) { toast('单笔金额不能超过 99,999,999.99 元'); return; }
       S.addRecurring({ name: name, amountCents: cents, category: $('recCat').value, dayOfMonth: $('recDay').value, reimburseStatus: recReimburse });
       $('recName').value = ''; $('recAmount').value = '';
       openRecManager(); renderAll(); toast('已添加固定账单');
@@ -714,7 +766,12 @@
       reader.readAsText(f); e.target.value = '';
     });
     $('seedDemoBtn').addEventListener('click', function () { S.seedDemo(curYM()); $('dataModal').classList.add('hidden'); toast('已载入本月示例账单'); renderAll(); });
-    $('clearAllBtn').addEventListener('click', function () { if (confirm('确定清空所有本地账单吗？此操作无法撤销。')) { S.clearAll(); $('dataModal').classList.add('hidden'); toast('已清空'); renderAll(); } });
+    $('clearAllBtn').addEventListener('click', function () {
+      if (confirm('确定清空所有本地账单吗？（清空前会自动保留撤销快照，可在设置中撤回）')) {
+        S.clearAll(); $('dataModal').classList.add('hidden');
+        toast('已清空所有账单，可在「数据 / 设置」中撤销'); renderAll();
+      }
+    });
 
     /* WebDAV */
     $('toggleDavPass').addEventListener('click', function () { var p = $('davPass'); p.type = p.type === 'password' ? 'text' : 'password'; });
@@ -775,7 +832,13 @@
       var mq = window.matchMedia('(prefers-color-scheme: dark)');
       if (mq.addEventListener) mq.addEventListener('change', function () { if (getThemePref() === 'auto') applyTheme('auto'); });
     }
-    window.addEventListener('resize', function () { if (!$('txModal').classList.contains('hidden')) syncKeypadMode(true); });
+    window.addEventListener('resize', function () {
+      var nowMobile = isMobile();
+      if (nowMobile !== lastIsMobile) {
+        lastIsMobile = nowMobile;
+        if (!$('txModal').classList.contains('hidden')) syncKeypadMode(keypadVisible);
+      }
+    });
   }
 
   function closeTopModal() {
@@ -789,7 +852,10 @@
 
   document.addEventListener('DOMContentLoaded', function () {
     applyTheme(getThemePref());
-    S.load(); bindEvents(); renderAll();
+    S.onSaveError = function () { toast('存储空间不足，保存失败！请先导出备份'); };
+    S.load();
+    if (S.loadError) toast(S.loadError);
+    bindEvents(); renderAll();
     if (NAT && typeof NAT.initBackButton === 'function') NAT.initBackButton(closeTopModal, toast);
   });
 })();

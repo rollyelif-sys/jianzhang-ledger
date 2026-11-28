@@ -1,6 +1,6 @@
 {
   "name": "jianzhang-ledger",
-  "version": "1.4.0",
+  "version": "1.4.1",
   "description": "简账 · Ledger — 极简高级浅色/深色个人记账本（零构建纯离线网页 + Capacitor 6 安卓 APK）",
   "private": true,
   "scripts": {
