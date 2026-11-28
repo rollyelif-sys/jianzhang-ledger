@@ -1,0 +1,13 @@
+{
+  "appId": "com.jianzhang.ledger",
+  "appName": "简账",
+  "webDir": "www",
+  "server": {
+    "androidScheme": "https"
+  },
+  "plugins": {
+    "CapacitorHttp": {
+      "enabled": true
+    }
+  }
+}

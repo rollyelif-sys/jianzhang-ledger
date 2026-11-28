@@ -1,0 +1,20 @@
+{
+  "name": "jianzhang-ledger",
+  "version": "1.0.0",
+  "description": "简账 · Ledger — 极简高级浅色风个人记账本（零构建纯离线网页 + Capacitor 6 安卓 APK）",
+  "private": true,
+  "scripts": {
+    "cap:add": "npx cap add android",
+    "cap:sync": "npx cap sync android"
+  },
+  "dependencies": {
+    "@capacitor/android": "^6.0.0",
+    "@capacitor/app": "^6.0.0",
+    "@capacitor/core": "^6.0.0",
+    "@capacitor/filesystem": "^6.0.0",
+    "@capacitor/share": "^6.0.0"
+  },
+  "devDependencies": {
+    "@capacitor/cli": "^6.0.0"
+  }
+}
