@@ -4,6 +4,9 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <title>简账 · Ledger</title>
+<script>
+(function(){try{var t=localStorage.getItem('mini_ledger_theme')||'auto';var d=t==='dark'||(t==='auto'&&window.matchMedia&&window.matchMedia('(prefers-color-scheme: dark)').matches);document.documentElement.dataset.theme=d?'dark':'light';}catch(e){}})();
+</script>
 <link rel="stylesheet" href="css/style.css">
 </head>
 <body>
@@ -30,21 +33,31 @@
     </div>
   </header>
 
+  <!-- 固定周期账单到期横幅 -->
+  <div id="dueBanner" class="due-banner hidden">
+    <span id="dueBannerText" class="due-text"></span>
+    <div class="due-actions">
+      <button id="duePostBtn" class="due-go-btn" type="button">一键入账</button>
+      <button id="dueCloseBtn" class="due-x-btn" type="button" aria-label="关闭提醒">✕</button>
+    </div>
+  </div>
+
   <!-- 桌面双栏 / 手机单列主区域 -->
   <main class="workspace" id="workspace">
-    <!-- 左栏：220° 生活费仪表盘与图表 -->
+    <!-- 左栏：220° 个人生活费仪表盘 + 多周期报表 + 热力日历 -->
     <section class="col-left" id="colOverview">
       <div class="card summary-card">
         <div class="gauge-box">
           <svg id="gaugeSvg" class="gauge-svg" viewBox="0 0 260 162" aria-label="本月生活费仪表盘">
-            <path id="gaugeTrack" fill="none" stroke="#ececf0" stroke-width="14" stroke-linecap="round"/>
+            <path id="gaugeTrack" fill="none" stroke="var(--soft-2)" stroke-width="14" stroke-linecap="round"/>
             <path id="gaugeProgress" fill="none" stroke="#059669" stroke-width="14" stroke-linecap="round"/>
-            <circle id="gaugeTick" class="gauge-tick hidden" r="5.5" fill="#1d1d1f" stroke="#ffffff" stroke-width="2.5"/>
+            <circle id="gaugeTick" class="gauge-tick hidden" r="5.5" fill="var(--ink)" stroke="var(--card)" stroke-width="2.5"/>
           </svg>
           <div class="gauge-center">
             <div id="gaugeLabel" class="gauge-label">本月剩余生活费</div>
             <div id="gaugeMainNum" class="gauge-num">¥0.00</div>
             <div id="gaugeSub" class="gauge-sub"></div>
+            <div id="gaugeRollover" class="gauge-rollover hidden"></div>
           </div>
         </div>
 
@@ -66,26 +79,63 @@
           <span class="foot-dot">·</span>
           <span>本月结余 <strong id="sumBalance">¥0.00</strong></span>
         </div>
+        <div class="pending-pill-wrap hidden" id="pendingPillWrap">
+          <button id="pendingReimbursePill" class="pending-pill" type="button"></button>
+        </div>
+      </div>
+
+      <!-- 多周期报表总览卡片（含环比涨跌） -->
+      <div class="card report-card">
+        <div class="seg-ctrl full" id="repModeSeg">
+          <button class="seg-btn" data-rmode="week" type="button">周报</button>
+          <button class="seg-btn active" data-rmode="month" type="button">月报</button>
+          <button class="seg-btn" data-rmode="year" type="button">年报</button>
+          <button class="seg-btn" data-rmode="all" type="button">总报</button>
+        </div>
+        <div class="rep-nav-row">
+          <div class="rep-nav">
+            <button id="repPrevBtn" class="icon-circle" type="button" aria-label="上一周期">‹</button>
+            <span id="repLabel" class="rep-label"></span>
+            <button id="repNextBtn" class="icon-circle" type="button" aria-label="下一周期">›</button>
+          </div>
+          <button id="exportReportBtn" class="mini-export-btn" type="button">导出报表 CSV</button>
+        </div>
+        <div id="repMomRow" class="rep-mom-row hidden"></div>
+        <div id="repSummaryGrid" class="rep-grid"></div>
+      </div>
+
+      <!-- 月度消费热力日历 & 无消费日打卡（仅月报显示） -->
+      <div id="heatmapCard" class="card chart-card">
+        <div class="card-head">
+          <h2>消费热力日历</h2>
+          <span id="noSpendBadge" class="nospend-badge">无消费日 0 天</span>
+        </div>
+        <div id="heatmapWrap" class="heatmap-wrap"></div>
+        <div id="heatmapDayDetail" class="heatmap-detail hidden"></div>
       </div>
 
       <div class="card chart-card">
         <div class="card-head">
           <h2>支出分类占比</h2>
-          <span id="chartFilterHint" class="hint-tag hidden"></span>
+          <div class="seg-ctrl mini" id="scopeSeg">
+            <button class="seg-btn active" data-scope="personal" type="button">个人支出</button>
+            <button class="seg-btn" data-scope="all" type="button">含工作支出</button>
+          </div>
         </div>
+        <div class="sub-hint-row"><span id="chartFilterHint" class="hint-tag hidden"></span></div>
         <div id="donutWrap" class="donut-wrap"></div>
       </div>
 
       <div class="card chart-card">
         <div class="card-head">
-          <h2>每日支出趋势</h2>
+          <h2 id="barTitle">支出趋势</h2>
           <span id="barTip" class="bar-tip">点击柱子查看详情</span>
         </div>
         <div id="barWrap" class="bar-wrap"></div>
       </div>
     </section>
 
-    <!-- 右栏：账单明细与筛选 -->
+    <!-- 右栏：账单明细、#标签筛选与工作支出批量核销 -->
     <section class="col-right" id="colList">
       <div class="card list-card">
         <div class="list-toolbar">
@@ -93,23 +143,36 @@
             <button class="seg-btn active" data-type="all" type="button">全部</button>
             <button class="seg-btn" data-type="expense" type="button">支出</button>
             <button class="seg-btn" data-type="income" type="button">收入</button>
+            <button class="seg-btn" data-type="reimburse" type="button">工作支出</button>
           </div>
           <div class="search-box">
             <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
-            <input id="searchInput" type="search" placeholder="搜索分类或备注..." autocomplete="off">
+            <input id="searchInput" type="search" placeholder="搜索分类、标签或备注..." autocomplete="off">
           </div>
         </div>
+
+        <div id="tagFilterRow" class="tag-filter-row hidden"></div>
+        <div id="reimburseBar" class="reimburse-bar hidden"></div>
         <div id="activeFilterBar" class="active-filter hidden"></div>
         <div id="txList" class="tx-list"></div>
+        <div id="batchBar" class="batch-bar hidden"></div>
       </div>
     </section>
   </main>
 
-  <!-- 手机端底部悬浮导航 -->
+  <!-- 手机端底部悬浮导航（毛玻璃胶囊） -->
   <nav class="mobile-dock" aria-label="移动端切换">
-    <button class="dock-tab active" data-mview="list" type="button">明细</button>
-    <button class="dock-add" id="addMobileBtn" type="button" aria-label="记一笔">+</button>
-    <button class="dock-tab" data-mview="overview" type="button">统计</button>
+    <button class="dock-tab active" data-mview="list" type="button">
+      <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01"/></svg>
+      <span>明细</span>
+    </button>
+    <button class="dock-add" id="addMobileBtn" type="button" aria-label="记一笔">
+      <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>
+    </button>
+    <button class="dock-tab" data-mview="overview" type="button">
+      <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21.21 15.89A10 10 0 1 1 8 2.83"/><path d="M22 12A10 10 0 0 0 12 2v10z"/></svg>
+      <span>统计</span>
+    </button>
   </nav>
 </div>
 
@@ -121,15 +184,34 @@
       <button id="txModalClose" class="icon-circle" type="button" aria-label="关闭">✕</button>
     </div>
     <form id="txForm" class="tx-form" autocomplete="off">
+      <!-- 顶部快捷模板条 -->
+      <div id="tplStrip" class="quick-strip hidden"></div>
+
       <div class="seg-ctrl full" id="formTypeSeg">
         <button class="seg-btn active" data-ftype="expense" type="button">支出</button>
         <button class="seg-btn" data-ftype="income" type="button">收入</button>
       </div>
 
+      <span class="field-label">金额</span>
       <div class="amount-box" id="amountBox">
         <span class="currency">¥</span>
-        <input id="txAmount" type="text" placeholder="0.00（支持如 18+6.5）" required>
+        <input id="txAmount" type="text" placeholder="0.00" required>
         <span id="calcPreview" class="calc-preview"></span>
+      </div>
+
+      <div id="reimburseField" class="reimburse-field">
+        <span class="field-label">账单属性</span>
+        <div class="seg-ctrl full" id="formWorkSeg">
+          <button class="seg-btn active" data-work="normal" type="button">普通支出</button>
+          <button class="seg-btn" data-work="work" type="button">工作支出</button>
+        </div>
+        <div id="workStatusRow" class="work-status-row hidden">
+          <span class="ws-label">报销状态</span>
+          <div class="seg-ctrl mini" id="formReimburseSeg">
+            <button class="seg-btn active" data-rstatus="pending" type="button">未报销</button>
+            <button class="seg-btn" data-rstatus="reimbursed" type="button">已报销</button>
+          </div>
+        </div>
       </div>
 
       <div class="cat-header-row">
@@ -149,7 +231,9 @@
         </label>
       </div>
 
-      <!-- 手机端内置计算器键盘 -->
+      <!-- 紧凑横向快捷条：不计预算 + 存为模板 + #标签 -->
+      <div id="quickStrip" class="quick-strip"></div>
+
       <div id="calcKeypad" class="calc-keypad hidden">
         <div class="calc-keys">
           <button class="ckey" data-ckey="7" type="button">7</button>
@@ -183,7 +267,7 @@
   </div>
 </div>
 
-<!-- 预计生活费设置弹窗 -->
+<!-- 预计生活费设置弹窗（含上月结转开关） -->
 <div id="budgetModal" class="modal-mask hidden" role="dialog" aria-modal="true">
   <div class="modal-panel small">
     <div class="modal-head">
@@ -201,13 +285,20 @@
         <button class="chip" data-bval="5000" type="button">¥5,000</button>
         <button class="chip" data-bval="8000" type="button">¥8,000</button>
       </div>
+      <label class="switch-row">
+        <div>
+          <div class="sw-title">将上月剩余生活费结转至本月</div>
+          <div id="rolloverPreview" class="sw-sub">仅当上月有剩余时自动结转</div>
+        </div>
+        <input id="rolloverToggle" type="checkbox">
+      </label>
       <p class="budget-hint">将保存为本月预计生活费，并同步更新后续默认设置</p>
       <button class="black-pill" type="submit">保存设置</button>
     </form>
   </div>
 </div>
 
-<!-- 数据与设置弹窗（双入口架构） -->
+<!-- 数据与设置弹窗 -->
 <div id="dataModal" class="modal-mask hidden" role="dialog" aria-modal="true">
   <div class="modal-panel">
     <div class="modal-head">
@@ -215,12 +306,33 @@
       <button id="dataModalClose" class="icon-circle" type="button">✕</button>
     </div>
 
+    <!-- 外观模式三态切换 -->
+    <div class="backup-block">
+      <div class="block-head"><strong>外观模式</strong></div>
+      <div class="seg-ctrl full" id="themeSeg">
+        <button class="seg-btn active" data-tmode="auto" type="button">跟随系统</button>
+        <button class="seg-btn" data-tmode="light" type="button">浅色</button>
+        <button class="seg-btn" data-tmode="dark" type="button">深色</button>
+      </div>
+    </div>
+
     <div class="data-top-row">
-      <button id="openCatMgrFromData" class="soft-pill" type="button">管理收支分类</button>
+      <div class="data-grid-2">
+        <button id="openCatMgrFromData" class="soft-pill" type="button">管理收支分类</button>
+        <button id="openTplMgrBtn" class="soft-pill" type="button">快捷模板管理</button>
+      </div>
+      <button id="openRecMgrBtn" class="soft-pill" type="button">固定开销 / 周期账单</button>
       <button id="undoRestoreBtn" class="undo-pill hidden" type="button">↩ 撤销上次恢复</button>
     </div>
 
-    <!-- 区块 A：本地备份与换机（置顶默认展开） -->
+    <div class="backup-block">
+      <div class="block-head">
+        <strong>#标签管理</strong>
+        <button id="addTagFromDataBtn" class="link-btn" type="button">+ 新增标签</button>
+      </div>
+      <div id="dataTagList" class="data-tag-list"></div>
+    </div>
+
     <div class="backup-block">
       <div class="block-head">
         <strong>本地备份与换机</strong>
@@ -242,42 +354,23 @@
       </div>
     </div>
 
-    <!-- 区块 B：WebDAV 云同步（默认折叠） -->
     <details id="davDetails" class="dav-accordion">
       <summary class="dav-summary">
         <span>WebDAV 云同步</span>
         <span class="block-badge muted">可选·推荐坚果云</span>
       </summary>
       <div class="dav-body">
-        <label class="field">
-          <span>服务器地址</span>
-          <input id="davServer" type="url" placeholder="https://dav.jianguoyun.com/dav/">
-        </label>
-        <label class="field">
-          <span>账号（邮箱）</span>
-          <input id="davUser" type="email" placeholder="example@163.com" autocomplete="username">
-        </label>
-        <label class="field">
-          <span>应用密码</span>
-          <div class="pass-wrap">
-            <input id="davPass" type="password" placeholder="粘贴坚果云应用密码" autocomplete="current-password">
-            <button id="toggleDavPass" class="eye-btn" type="button" aria-label="显示或隐藏密码">👁</button>
-          </div>
-        </label>
-        <label class="field">
-          <span>备份文件路径</span>
-          <input id="davPath" type="text" placeholder="/JianZhang/ledger_backup.json">
-        </label>
-
+        <label class="field"><span>服务器地址</span><input id="davServer" type="url" placeholder="https://dav.jianguoyun.com/dav/"></label>
+        <label class="field"><span>账号（邮箱）</span><input id="davUser" type="email" placeholder="example@163.com" autocomplete="username"></label>
+        <label class="field"><span>应用密码</span><div class="pass-wrap"><input id="davPass" type="password" placeholder="粘贴坚果云应用密码" autocomplete="current-password"><button id="toggleDavPass" class="eye-btn" type="button" aria-label="显示或隐藏密码">👁</button></div></label>
+        <label class="field"><span>备份文件路径</span><input id="davPath" type="text" placeholder="/JianZhang/ledger_backup.json"></label>
         <div class="dav-btns">
           <button id="davTestBtn" class="soft-pill" type="button">测试连接</button>
           <button id="davUploadBtn" class="black-pill" type="button">上传备份到云端</button>
           <button id="davDownloadBtn" class="soft-pill" type="button">从云端拉取恢复</button>
         </div>
-
         <div id="davLastSync" class="dav-sync-time">上次同步：暂未同步</div>
         <div id="davStatus" class="dav-status hidden"></div>
-
         <details class="dav-guide">
           <summary>如何免费获取坚果云应用密码？（3步）</summary>
           <ol>
@@ -288,6 +381,46 @@
         </details>
       </div>
     </details>
+  </div>
+</div>
+
+<!-- 快捷模板管理弹窗 -->
+<div id="tplModal" class="modal-mask hidden" role="dialog" aria-modal="true">
+  <div class="modal-panel small">
+    <div class="modal-head">
+      <h3>快捷模板管理</h3>
+      <button id="tplModalClose" class="icon-circle" type="button">✕</button>
+    </div>
+    <p class="budget-hint" style="margin-bottom:10px">在「记一笔」弹窗内点选「存为模板」也可随时添加</p>
+    <div id="tplMgrList" class="cat-mgr-list"></div>
+  </div>
+</div>
+
+<!-- 固定周期账单 / 订阅管理弹窗 -->
+<div id="recModal" class="modal-mask hidden" role="dialog" aria-modal="true">
+  <div class="modal-panel">
+    <div class="modal-head">
+      <h3>固定开销 / 周期账单</h3>
+      <button id="recModalClose" class="icon-circle" type="button">✕</button>
+    </div>
+    <div id="recTotalBar" class="rec-total-bar"></div>
+    <div id="recList" class="cat-mgr-list"></div>
+    <form id="recForm" class="cat-edit-card" autocomplete="off">
+      <div class="cat-edit-head"><strong>新增每月固定开销</strong></div>
+      <div class="form-row-2">
+        <input id="recName" class="field-input" maxlength="14" placeholder="名称（如房租/视频会员）" required>
+        <input id="recAmount" class="field-input" type="number" step="0.01" min="0.01" placeholder="金额 (元)" required>
+      </div>
+      <div class="form-row-2">
+        <select id="recCat" class="field-input"></select>
+        <select id="recDay" class="field-input"></select>
+      </div>
+      <div class="seg-ctrl full" id="recWorkSeg">
+        <button class="seg-btn active" data-recrb="none" type="button">普通支出</button>
+        <button class="seg-btn" data-recrb="pending" type="button">工作支出(未报销)</button>
+      </div>
+      <button class="black-pill" type="submit" style="width:100%">添加固定账单</button>
+    </form>
   </div>
 </div>
 

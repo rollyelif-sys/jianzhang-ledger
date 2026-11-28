@@ -42,6 +42,26 @@ jobs:
       - name: Sync Capacitor web assets
         run: npx cap sync android
 
+      - name: Generate Android app icons from assets/icon.svg
+        run: |
+          if [ -f "assets/icon.svg" ]; then
+            sudo apt-get update && sudo apt-get install -y librsvg2-bin
+            RES_DIR="android/app/src/main/res"
+            gen_icon() {
+              dir="$RES_DIR/mipmap-$1"
+              size="$2"
+              mkdir -p "$dir"
+              rsvg-convert -w "$size" -h "$size" assets/icon.svg -o "$dir/ic_launcher.png"
+              cp "$dir/ic_launcher.png" "$dir/ic_launcher_round.png"
+              cp "$dir/ic_launcher.png" "$dir/ic_launcher_foreground.png"
+            }
+            gen_icon mdpi 48
+            gen_icon hdpi 72
+            gen_icon xhdpi 96
+            gen_icon xxhdpi 144
+            gen_icon xxxhdpi 192
+          fi
+
       - name: Ensure Android app name is 简账
         run: |
           STRINGS_XML="android/app/src/main/res/values/strings.xml"
